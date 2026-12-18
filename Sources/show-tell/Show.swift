@@ -4,10 +4,16 @@ import ShowTellCore
 
 /// One show, from the pill's count-in to result.json. Its state changes on the main queue only.
 final class Show: @unchecked Sendable {
-    /// The pill shows "Starting" this long before the first frame, so it is seen before it records.
+    /// The pill says "Listening" this long before the first frame, so it is seen before the screen records.
     private static let countIn: TimeInterval = 1
-    /// How often the pill's timer and mic level update.
-    private static let tick: TimeInterval = 0.1
+    /// The mic's first 100 ms come in about 25 dB under the voice, which cost a test show its first
+    /// syllable: the pill says "Starting" until the mic has recorded this long.
+    private static let micWarmUp: TimeInterval = 0.2
+    /// How often the mic's recorded time is read while it warms up.
+    private static let warmUpPoll: Duration = .milliseconds(10)
+    /// How often the pill's timer and mic level update: the tail's rate, so the show's levels and
+    /// the tail's read one floor.
+    private static let tick = TimeInterval(Tail.tickMs) / 1000
     /// The pill turns amber here and sends by itself at `longest`: a longer show costs more frames
     /// than it gives.
     private static let amberAt: TimeInterval = 240
@@ -21,8 +27,6 @@ final class Show: @unchecked Sendable {
 
     private let folder: URL
     private let screen: NSScreen
-    /// The app in front when the show started, brought back to the front the moment it stops.
-    private let launcher = NSWorkspace.shared.frontmostApplication
     private var pill: Pill!
     private var recorder: ScreenRecorder?
     private var mic: AVAudioRecorder?
@@ -33,7 +37,11 @@ final class Show: @unchecked Sendable {
     private var clicksMs: [Int] = []
     private var pointer: [PointerSample] = []
     private var loudestDb = -Float.infinity
+    /// The mic's loudness at each tick while the show records: the room's own sound is read from it.
+    private var levelsDb: [Double] = []
     private var stopping = false
+    /// The app in front when the show started, brought back to the front the moment it stops.
+    private let launcher = NSWorkspace.shared.frontmostApplication
 
     private var video: URL { folder.appendingPathComponent("video.mov") }
     private var audio: URL { folder.appendingPathComponent("audio.m4a") }
@@ -45,17 +53,37 @@ final class Show: @unchecked Sendable {
         pill = Pill(label: label, screen: screen, onSend: { [unowned self] in send() }, onCancel: { [unowned self] in cancel() })
     }
 
+    /// Opens the mic at the press, before the pill shows, so the words said as it appears are kept.
     func start() {
-        pill.show()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.countIn) {
-            Task { @MainActor in await self.record() }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            mic = try startMic()
+        } catch {
+            return fail(error)
         }
+        pill.show()
+        Task { @MainActor in
+            do {
+                try await warmUp()
+                try await Task.sleep(for: .seconds(Self.countIn))
+            } catch {
+                return fail(error)
+            }
+            await record()
+        }
+    }
+
+    /// Waits until the mic's audio is warm, then has the pill ask for speech.
+    @MainActor private func warmUp() async throws {
+        guard let mic else { throw ShowError("The show has no mic.") }
+        while mic.currentTime < Self.micWarmUp { try await Task.sleep(for: Self.warmUpPoll) }
+        pill.model.phase = .listening
+        pill.fit()
+        log("The mic is warm: the pill says Listening.")
     }
 
     @MainActor private func record() async {
         do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            mic = try startMic()
             let recorder = try await ScreenRecorder.start(screen: screen, excludingWindow: pill.windowNumber, to: video)
             recorder.onFailure = { [unowned self] error in fail(error) }
             self.recorder = recorder
@@ -91,6 +119,7 @@ final class Show: @unchecked Sendable {
         mic.updateMeters()
         let db = mic.averagePower(forChannel: 0)
         loudestDb = max(loudestDb, db)
+        levelsDb.append(Double(db))
         pill.model.elapsed = elapsed
         pill.model.level = Double(max(0, (db - Self.quietestDb) / -Self.quietestDb))
         pill.model.amber = elapsed >= Self.amberAt
@@ -107,6 +136,7 @@ final class Show: @unchecked Sendable {
         Task { @MainActor in
             do {
                 try await stopRecording()
+                try await hearTail()
                 end(with: try await result())
             } catch {
                 fail(error)
@@ -118,6 +148,7 @@ final class Show: @unchecked Sendable {
         guard begin() else { return }
         Task { @MainActor in
             do {
+                mic?.stop()
                 try await stopRecording()
                 try FileManager.default.removeItem(at: video)
                 try FileManager.default.removeItem(at: audio)
@@ -145,10 +176,22 @@ final class Show: @unchecked Sendable {
     /// Stops the screen first, so the launching app never shows in the last frame, then brings it
     /// to the front before the slow part, so the user waits there.
     @MainActor private func stopRecording() async throws {
-        mic?.stop()
         guard let recorder else { throw ShowError("The show stopped before its recording started.") }
         try await recorder.stop()
         bringLauncherBack()
+    }
+
+    /// Keeps the mic after Escape until the voice stops (`Tail`), so the words said up to the
+    /// press come through whole.
+    @MainActor private func hearTail() async throws {
+        guard let mic else { throw ShowError("The show stopped before its mic started.") }
+        var tail: [Double] = []
+        repeat {
+            try await Task.sleep(for: .milliseconds(Tail.tickMs))
+            mic.updateMeters()
+            tail.append(Double(mic.averagePower(forChannel: 0)))
+        } while !Tail.ended(levelsDb: tail, floorDb: Voice.floor(levelsDb: levelsDb + tail))
+        mic.stop()
     }
 
     @MainActor private func result() async throws -> ShowResult {
@@ -162,7 +205,7 @@ final class Show: @unchecked Sendable {
         let shift = { (word: Word) in Word(startMs: onVideo(word.startMs), endMs: onVideo(word.endMs), text: word.text) }
         let words = transcript.words.map(shift)
         let bursts = Voice.bursts(levelsDb: try Loudness.levels(of: audio)).map { Burst(startMs: onVideo($0.startMs), endMs: onVideo($0.endMs)) }
-        let picks = FramePicker.pick(heard: transcript.heard.map { $0.map(shift) }, bursts: bursts, clicksMs: clicksMs, durationMs: durationMs)
+        let picks = FramePicker.pick(heard: transcript.heard.map { $0.map(shift) }, bursts: bursts, pointer: pointer, clicksMs: clicksMs, durationMs: durationMs)
         var result = ShowResult(status: .sent)
         result.durationMs = durationMs
         result.words = words
@@ -175,9 +218,9 @@ final class Show: @unchecked Sendable {
 
     private func bringLauncherBack() {
         guard let launcher, !launcher.isTerminated else {
-            return warn("The app in front at the start is gone, so none was brought to the front.")
+            return log("The app in front at the start is gone, so none was brought to the front.")
         }
-        if !launcher.activate() { warn("macOS refused to bring \(launcher.localizedName ?? "the app") to the front.") }
+        if !launcher.activate() { log("macOS refused to bring \(launcher.localizedName ?? "the app") to the front.") }
     }
 
     private func fail(_ error: Error) {
@@ -197,12 +240,12 @@ final class Show: @unchecked Sendable {
             print(String(decoding: json, as: UTF8.self))
             exit(result.status.exitCode)
         } catch {
-            warn("Cannot write result.json: \(error.localizedDescription)")
+            log("Cannot write result.json: \(error.localizedDescription)")
             exit(ShowResult.Status.failed.exitCode)
         }
     }
 
-    private func warn(_ message: String) {
+    private func log(_ message: String) {
         FileHandle.standardError.write(Data("show-tell: \(message)\n".utf8))
     }
 

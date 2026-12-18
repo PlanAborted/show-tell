@@ -33,6 +33,23 @@ public enum Pointer {
         samples.filter { abs($0.atMs - atMs) <= maxGapMs }.min { abs($0.atMs - atMs) < abs($1.atMs - atMs) }
     }
 
+    /// A pointer that stays this close to where it stopped rests there: on a bell icon in a test
+    /// show the pointer drifted 4 pt in 300 ms.
+    public static let restRadiusPt: CGFloat = 10
+    /// A pointer rests once it stays still this long: two samples past the first, so one slow
+    /// sample in a move is no rest.
+    public static let restMs = 200
+
+    /// The first sample from `fromMs` to `toMs` after which the pointer stayed within
+    /// `restRadiusPt` for `restMs` or more, or nil when it never did.
+    public static func firstRest(_ samples: [PointerSample], from fromMs: Int, to toMs: Int) -> PointerSample? {
+        let within = samples.filter { (fromMs...toMs).contains($0.atMs) }
+        return within.indices.first { start in
+            let still = within[start...].prefix { hypot($0.point.x - within[start].point.x, $0.point.y - within[start].point.y) <= restRadiusPt }
+            return still.last!.atMs - within[start].atMs >= restMs
+        }.map { within[$0] }
+    }
+
     /// A screen point moved onto an image of the whole screen drawn at `imageSize`.
     public static func onImage(_ point: CGPoint, screen: CGSize, image: CGSize) -> CGPoint {
         CGPoint(x: point.x * image.width / screen.width, y: point.y * image.height / screen.height)

@@ -13,8 +13,8 @@ public struct Burst: Equatable, Sendable {
 
 /// When the user spoke, read from the mic's loudness. The transcriber's word times are not the
 /// moments of speech: a word's start stretches back to the end of the word before it, and its
-/// end runs up to 560 ms past the voice (a test show, against ffmpeg's silencedetect on the
-/// same audio).
+/// end runs up to 560 ms past the voice (a test show, against ffmpeg's
+/// silencedetect on the same audio).
 public enum Voice {
     /// The loudness is read in windows this long: a syllable spans several.
     public static let windowMs = 20
@@ -29,11 +29,17 @@ public enum Voice {
     /// A sound shorter than this is a click or a breath, not a word.
     public static let minBurstMs = 80
 
+    /// The room's own loudness in a recording, from its loudness in dB: the level `floorShare` of
+    /// the values stay under. `levelsDb` holds at least one value.
+    public static func floor(levelsDb: [Double]) -> Double {
+        let sorted = levelsDb.sorted()
+        return sorted[Int(Double(sorted.count - 1) * floorShare)]
+    }
+
     /// The bursts of voice in a recording, from its loudness in dB, one value per `windowMs`.
     public static func bursts(levelsDb: [Double]) -> [Burst] {
         guard !levelsDb.isEmpty else { return [] }
-        let sorted = levelsDb.sorted()
-        let floor = sorted[Int(Double(sorted.count - 1) * floorShare)]
+        let floor = floor(levelsDb: levelsDb)
         var bursts: [Burst] = []
         var start: Int?
         var lastLoud = 0
@@ -57,8 +63,13 @@ public enum Voice {
     /// burst: words said in one breath share a burst, and each keeps its own moment. A word no
     /// burst overlaps keeps the transcriber's end.
     public static func moment(of word: Word, in bursts: [Burst]) -> Int {
+        burst(of: word, in: bursts).map { max($0.startMs, word.startMs) } ?? word.endMs
+    }
+
+    /// The burst of voice that overlaps the word's time most, the later one on a tie, or nil when
+    /// none overlaps it.
+    public static func burst(of word: Word, in bursts: [Burst]) -> Burst? {
         let overlap = { (burst: Burst) in min(burst.endMs, word.endMs) - max(burst.startMs, word.startMs) }
-        let said = bursts.filter { overlap($0) > 0 }.max { overlap($0) < overlap($1) || (overlap($0) == overlap($1) && $0.startMs < $1.startMs) }
-        return said.map { max($0.startMs, word.startMs) } ?? word.endMs
+        return bursts.filter { overlap($0) > 0 }.max { overlap($0) < overlap($1) || (overlap($0) == overlap($1) && $0.startMs < $1.startMs) }
     }
 }

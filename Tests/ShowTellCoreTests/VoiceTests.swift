@@ -28,7 +28,7 @@ private func levels(durationMs: Int, voice: [(Int, Int)]) -> [Double] {
 
 @Test func aCueTakesItsFrameWhenItsVoiceBegins() {
     let frames = FramePicker.pick(heard: [[Word(startMs: 7800, endMs: 10560, text: "that,")]],
-                                  bursts: [Burst(startMs: 9620, endMs: 9980)], clicksMs: [], durationMs: 17000)
+                                  bursts: [Burst(startMs: 9620, endMs: 9980)], pointer: [], clicksMs: [], durationMs: 17000)
     #expect(frames.filter { $0.why == .cue } == [PickedFrame(atMs: 9620, why: .cue, word: "that,")])
 }
 
@@ -36,7 +36,7 @@ private func levels(durationMs: Int, voice: [(Int, Int)]) -> [Double] {
     let bursts = [Burst(startMs: 9620, endMs: 9980)]
     let english = [Word(startMs: 7800, endMs: 10560, text: "that,")]
     let french = [Word(startMs: 8040, endMs: 10140, text: "ça")]
-    let frames = FramePicker.pick(heard: [english, french], bursts: bursts, clicksMs: [], durationMs: 17000)
+    let frames = FramePicker.pick(heard: [english, french], bursts: bursts, pointer: [], clicksMs: [], durationMs: 17000)
     #expect(frames.filter { $0.why == .cue }.map(\.word) == ["that,"])
 }
 
@@ -51,6 +51,6 @@ private func levels(durationMs: Int, voice: [(Int, Int)]) -> [Double] {
     // "move this here" in one burst of voice: each pointing word keeps its own start inside it.
     let burst = [Burst(startMs: 5000, endMs: 6400)]
     let heard = [[Word(startMs: 5000, endMs: 5300, text: "move"), Word(startMs: 5300, endMs: 5700, text: "this"), Word(startMs: 5900, endMs: 6300, text: "here")]]
-    let frames = FramePicker.pick(heard: heard, bursts: burst, clicksMs: [], durationMs: 10000)
+    let frames = FramePicker.pick(heard: heard, bursts: burst, pointer: [], clicksMs: [], durationMs: 10000)
     #expect(frames.filter { $0.why == .cue }.map(\.atMs) == [5300, 5900])
 }

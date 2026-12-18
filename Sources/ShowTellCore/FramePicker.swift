@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// One spoken word, on the video's timeline.
@@ -44,10 +45,11 @@ public struct PickedFrame: Equatable, Sendable {
 public enum FramePicker {
     /// Words that point at the screen, in English and French, each kind in both: this and that,
     /// these and those, here and there, look, see. A cue is a whole word, case and punctuation
-    /// aside, or a part of a hyphenated word ("celui-là", "là-bas").
+    /// aside, or a part of a hyphenated word ("celui-là", "là-bas"). French "ce" points too, but
+    /// it also sits in "est-ce" and "ce que", so only "ces", "cette" and "cet" count.
     public static let cueWords: Set<String> = [
         "this", "that", "these", "those", "here", "there", "look", "see",
-        "ceci", "cela", "ça", "ca", "ici", "là", "voici", "voilà", "regarde", "regardez", "vois", "voyez",
+        "ceci", "cela", "ça", "ca", "ces", "cette", "cet", "ici", "là", "voici", "voilà", "regarde", "regardez", "vois", "voyez",
     ]
     /// A click's frame comes this long after it, once the screen shows what the click did: a
     /// Finder row showed its selection 150 ms after a click and not 50 ms after (our run on
@@ -66,12 +68,60 @@ public enum FramePicker {
     /// `heard` holds the words each language's transcriber heard, one list per language, so a cue
     /// said in English inside a French stretch keeps its frame. A cue's frame is at the moment its
     /// voice began (`Voice.moment`): the user points, then speaks, and moves on while speaking.
-    public static func pick(heard: [[Word]], bursts: [Burst], clicksMs: [Int], durationMs: Int) -> [PickedFrame] {
-        let moments = heard.map { words in words.filter(isCue).map { (word: $0, atMs: min(Voice.moment(of: $0, in: bursts), durationMs)) } }
-        let cues = once(moments).map { PickedFrame(atMs: $0.atMs, why: .cue, word: $0.word.text) }
+    /// A cue voiced after a silence in which the pointer moved also gets a frame where the pointer
+    /// first rested in that silence (`before(fromMs:toMs:in:)`): the speaker can point, pause, move away and
+    /// then say the cue, or move to the target and then say it, and only the words tell which. A cue
+    /// no burst of voice overlaps has no known silence, so it gets its one frame only.
+    public static func pick(heard: [[Word]], bursts: [Burst], pointer: [PointerSample], clicksMs: [Int], durationMs: Int) -> [PickedFrame] {
+        let moments = heard.map { words in
+            words.filter(isCue).map { word in
+                let atMs = min(Voice.moment(of: word, in: bursts), durationMs)
+                let heardVoice = Voice.burst(of: word, in: bursts) != nil
+                return Cue(word: word, atMs: atMs, beforeMs: heardVoice ? before(fromMs: word.startMs, toMs: atMs, in: pointer) : nil)
+            }
+        }
+        let cues = framed(once(moments))
         let others = clicksMs.map { PickedFrame(atMs: min($0 + afterClickMs, durationMs), why: .click) }
             + [PickedFrame(atMs: 0, why: .first), PickedFrame(atMs: durationMs, why: .last)]
         return (cues + capped(spaced(others, around: cues), room: maxFrames - cues.count)).sorted { $0.atMs < $1.atMs }
+    }
+
+    struct Cue {
+        let word: Word
+        let atMs: Int
+        /// Where the pointer rested in the silence before the cue's voice, when it moved away.
+        let beforeMs: Int?
+    }
+
+    /// A pointer that rests this far from where it is when the cue is voiced was on another
+    /// target: 44 pt is the smallest target Apple's guidelines allow
+    /// (https://developer.apple.com/design/human-interface-guidelines/accessibility#Buttons-and-controls).
+    public static let otherTargetPt: CGFloat = 44
+
+    /// The moment the pointer first rested in the silence from `fromMs` (the transcriber's start of
+    /// the cue, the end of the word before it) to `toMs` (its voice), when that
+    /// rest lies on another target than the pointer at the voice; the silence's start when the
+    /// pointer never rested. Nil when the voice follows the word before it with no pause, or the
+    /// pointer stayed on one target.
+    static func before(fromMs: Int, toMs: Int, in pointer: [PointerSample]) -> Int? {
+        guard toMs - fromMs >= Voice.minPauseMs,
+              let rested = Pointer.firstRest(pointer, from: fromMs, to: toMs) ?? Pointer.nearest(pointer, to: fromMs) else { return nil }
+        guard let voiced = Pointer.nearest(pointer, to: toMs) else { return rested.atMs }
+        return hypot(rested.point.x - voiced.point.x, rested.point.y - voiced.point.y) > otherTargetPt ? rested.atMs : nil
+    }
+
+    /// Each cue's frame at its voice, and its frame before the silence unless another cue's frame
+    /// already lies within `minSpacingMs` of it.
+    static func framed(_ cues: [Cue]) -> [PickedFrame] {
+        var frames = cues.map { PickedFrame(atMs: $0.atMs, why: .cue, word: $0.word.text) }
+        for (index, cue) in cues.enumerated() {
+            guard let beforeMs = cue.beforeMs else { continue }
+            let others = frames.enumerated().filter { $0.offset != index }.map(\.element)
+            if others.allSatisfy({ abs($0.atMs - beforeMs) >= minSpacingMs }) {
+                frames.append(PickedFrame(atMs: beforeMs, why: .cue, word: cue.word.text))
+            }
+        }
+        return frames.sorted { $0.atMs < $1.atMs }
     }
 
     static func isCue(_ word: Word) -> Bool {
@@ -87,8 +137,8 @@ public enum FramePicker {
 
     /// Every cue of every language, a cue another language already gave dropped. Cues of one
     /// language are all kept.
-    static func once(_ cuesByLanguage: [[(word: Word, atMs: Int)]]) -> [(word: Word, atMs: Int)] {
-        var kept: [(language: Int, cue: (word: Word, atMs: Int))] = []
+    static func once(_ cuesByLanguage: [[Cue]]) -> [Cue] {
+        var kept: [(language: Int, cue: Cue)] = []
         for (language, cues) in cuesByLanguage.enumerated() {
             for cue in cues where kept.allSatisfy({ $0.language == language || abs($0.cue.atMs - cue.atMs) >= sameWordMs }) {
                 kept.append((language, cue))

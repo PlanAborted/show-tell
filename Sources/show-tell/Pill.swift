@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @Observable final class PillModel {
-    enum Phase { case starting, recording, processing }
+    enum Phase { case starting, listening, recording, processing }
 
     var phase = Phase.starting
     var elapsed: TimeInterval = 0
@@ -77,6 +77,9 @@ struct PillView: View {
             case .starting:
                 Circle().fill(.secondary).frame(width: 10, height: 10)
                 Text("Starting")
+            case .listening:
+                Circle().fill(.red).frame(width: 10, height: 10)
+                Text("Listening")
             case .recording:
                 Circle().fill(model.amber ? .orange : .red).frame(width: 10, height: 10)
                 Text(Duration.seconds(model.elapsed.rounded(.down)).formatted(.time(pattern: .minuteSecond)))

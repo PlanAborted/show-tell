@@ -1,8 +1,10 @@
 // show-tell --out <dir> --label <text>
 //
 // Shows a pill over every window and records the display under the pointer, without the pill,
-// and the mic. Escape stops, brings back the app that was in front when it started, then writes
-// the timed transcript and up to a frame at each pointing word, and clicks up to 8 frames in all.
+// and the mic, which opens at launch before the pill shows. Escape stops the screen, brings back
+// the app that was in front when it started, keeps the mic until the voice stops
+// (ShowTellCore.Tail), then writes the timed transcript and up to a frame at each pointing word
+// (two when the pointer moved in the silence before it), and clicks up to 8 frames in all.
 // Option-Escape or the pill's x cancels and brings that app back too.
 //
 // It writes <dir>/result.json (ShowTellCore.ShowResult) and prints it as one line, then exits

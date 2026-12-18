@@ -8,7 +8,8 @@ a script, or an AI assistant, can read.
 - **Transcript on the device.** Apple's SpeechAnalyzer gives each word with its start and end
   time. The audio never leaves the Mac.
 - **Frames where you point.** Each pointing word ("this", "that", "here", "look", "ça", "là"...)
-  gets a frame at the moment your voice said it. Clicks, the first moment and the last moment
+  gets a frame at the moment your voice said it. When you pointed, paused and moved the pointer
+  away before you said it, it also gets a frame where the pointer rested in that pause. Clicks, the first moment and the last moment
   fill the rest, up to 8 frames.
 - **A zoom on the pointer.** Each frame comes with a crop around the pointer, at 2x, with the
   pointer ringed in red, and the name of the app and window under it.
@@ -49,7 +50,8 @@ show-tell --out <dir> --label <text>
 | `--out <dir>` | The folder for the recording, the frames and `result.json`. show-tell creates it. |
 | `--label <text>` | What the pill shows: "Showing *text*". |
 
-The pill shows "Starting" for a second, then records. Keys, held for the whole system while it
+The mic opens at launch. The pill shows "Starting" until the mic is warm, then "Listening" for
+a second, then records. Keys, held for the whole system while it
 records:
 
 | Key | Action |
@@ -59,7 +61,9 @@ records:
 
 If another app already holds Escape, the pill says "Click the pill to send", and a click on the
 pill sends. The pill turns amber at 4 minutes, and a show sends by itself at 5 minutes. When the
-show stops, show-tell brings the app that was in front at the start back to the front.
+show stops, show-tell brings the app that was in front at the start back to the front. It keeps
+the mic after Escape until your voice stays quiet for 700 ms (3 s at most), so the last words
+come through whole.
 
 ### Exit codes
 
