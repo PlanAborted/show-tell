@@ -42,13 +42,14 @@ The first show in each language downloads that language's speech model once.
 ## Run
 
 ```sh
-show-tell --out <dir> --label <text>
+show-tell --out <dir> --label <text> [--return-to <bundle id>]
 ```
 
 | Argument | Meaning |
 |---|---|
 | `--out <dir>` | The folder for the recording, the frames and `result.json`. show-tell creates it. |
 | `--label <text>` | What the pill shows: "Showing *text*". |
+| `--return-to <bundle id>` | The app brought to the front when the show stops, such as `com.apple.Safari`. Without it, the app that was in front at the start. |
 
 The mic opens at launch. The pill shows "Starting" until the mic is warm, then "Listening" for
 a second, then records. Keys, held for the whole system while it
@@ -61,7 +62,8 @@ records:
 
 If another app already holds Escape, the pill says "Click the pill to send", and a click on the
 pill sends. The pill turns amber at 4 minutes, and a show sends by itself at 5 minutes. When the
-show stops, show-tell brings the app that was in front at the start back to the front. It keeps
+show stops, show-tell brings the `--return-to` app, or the app that was in front at the start,
+to the front. It keeps
 the mic after Escape until your voice stays quiet for 700 ms (3 s at most), so the last words
 come through whole.
 

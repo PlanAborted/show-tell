@@ -40,14 +40,18 @@ final class Show: @unchecked Sendable {
     /// The mic's loudness at each tick while the show records: the room's own sound is read from it.
     private var levelsDb: [Double] = []
     private var stopping = false
-    /// The app in front when the show started, brought back to the front the moment it stops.
+    /// The bundle id of the app brought back to the front the moment the show stops, or nil for
+    /// `launcher`.
+    private let returnTo: String?
+    /// The app in front when the show started.
     private let launcher = NSWorkspace.shared.frontmostApplication
 
     private var video: URL { folder.appendingPathComponent("video.mov") }
     private var audio: URL { folder.appendingPathComponent("audio.m4a") }
 
-    init(out folder: URL, label: String) {
+    init(out folder: URL, label: String, returnTo: String?) {
         self.folder = folder
+        self.returnTo = returnTo
         let pointer = NSEvent.mouseLocation
         screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main!
         pill = Pill(label: label, screen: screen, onSend: { [unowned self] in send() }, onCancel: { [unowned self] in cancel() })
@@ -173,12 +177,12 @@ final class Show: @unchecked Sendable {
         return true
     }
 
-    /// Stops the screen first, so the launching app never shows in the last frame, then brings it
-    /// to the front before the slow part, so the user waits there.
+    /// Stops the screen first, so the app brought back never shows in the last frame, then brings
+    /// it to the front before the slow part, so the user waits there.
     @MainActor private func stopRecording() async throws {
         guard let recorder else { throw ShowError("The show stopped before its recording started.") }
         try await recorder.stop()
-        bringLauncherBack()
+        bringBack()
     }
 
     /// Keeps the mic after Escape until the voice stops (`Tail`), so the words said up to the
@@ -216,17 +220,18 @@ final class Show: @unchecked Sendable {
         return result
     }
 
-    private func bringLauncherBack() {
-        guard let launcher, !launcher.isTerminated else {
-            return log("The app in front at the start is gone, so none was brought to the front.")
+    private func bringBack() {
+        let app = returnTo.map { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first } ?? launcher
+        guard let app, !app.isTerminated else {
+            return log("\(returnTo ?? "The app in front at the start") is not running, so none was brought to the front.")
         }
-        if !launcher.activate() { log("macOS refused to bring \(launcher.localizedName ?? "the app") to the front.") }
+        if !app.activate() { log("macOS refused to bring \(app.localizedName ?? "the app") to the front.") }
     }
 
     private func fail(_ error: Error) {
         if !stopping { _ = begin() }
         mic?.stop()
-        bringLauncherBack()
+        bringBack()
         end(with: ShowResult(status: .failed, error: error.localizedDescription))
     }
 

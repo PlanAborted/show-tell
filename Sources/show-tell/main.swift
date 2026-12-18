@@ -1,8 +1,8 @@
-// show-tell --out <dir> --label <text>
+// show-tell --out <dir> --label <text> [--return-to <bundle id>]
 //
 // Shows a pill over every window and records the display under the pointer, without the pill,
-// and the mic, which opens at launch before the pill shows. Escape stops the screen, brings back
-// the app that was in front when it started, keeps the mic until the voice stops
+// and the mic, which opens at launch before the pill shows. Escape stops the screen, brings to
+// the front the app named by --return-to, or else the one in front when it started, keeps the mic until the voice stops
 // (ShowTellCore.Tail), then writes the timed transcript and up to a frame at each pointing word
 // (two when the pointer moved in the silence before it), and clicks up to 8 frames in all.
 // Option-Escape or the pill's x cancels and brings that app back too.
@@ -13,7 +13,7 @@
 import AppKit
 import ShowTellCore
 
-private let usage = "Usage: show-tell --out <dir> --label <text>"
+private let usage = "Usage: show-tell --out <dir> --label <text> [--return-to <bundle id>]"
 
 private func value(of flag: String) -> String? {
     let args = CommandLine.arguments
@@ -28,6 +28,6 @@ guard let out = value(of: "--out"), let label = value(of: "--label") else {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let show = Show(out: URL(fileURLWithPath: out, isDirectory: true), label: label)
+let show = Show(out: URL(fileURLWithPath: out, isDirectory: true), label: label, returnTo: value(of: "--return-to"))
 show.start()
 app.run()
